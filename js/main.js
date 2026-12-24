@@ -27,38 +27,79 @@ const onScroll = () => {
 window.addEventListener('scroll', onScroll, { passive: true });
 onScroll();
 
-// drifting ember particles on the background canvas
+// dot grid with an orange spotlight that follows the pointer (idles on a slow drift)
 (() => {
   const c = document.getElementById('bg');
   const ctx = c.getContext('2d');
+  if (!ctx) return;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let w, h, dpr, dots;
+  const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const strength = finePointer ? 1 : .5;
+  const GAP = 26, RADIUS = 210, GLOW = 420;
+  let w = 0, h = 0, raf = 0;
+
   const resize = () => {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    w = c.width = innerWidth * dpr; h = c.height = innerHeight * dpr;
-    c.style.width = innerWidth + 'px'; c.style.height = innerHeight + 'px';
-    const n = Math.round(innerWidth * innerHeight / 22000);
-    dots = Array.from({ length: n }, () => ({
-      x: Math.random() * w, y: Math.random() * h,
-      r: (Math.random() * 1.2 + .3) * dpr,
-      vy: -(Math.random() * .15 + .03) * dpr,
-      vx: (Math.random() - .5) * .08 * dpr,
-      a: Math.random() * .5 + .1
-    }));
+    if (w === innerWidth && h >= innerHeight) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = innerWidth;
+    h = Math.max(innerHeight, screen.height);
+    c.width = w * dpr; c.height = h * dpr;
+    c.style.width = w + 'px'; c.style.height = h + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   };
-  const draw = () => {
-    ctx.clearRect(0, 0, w, h);
-    const g = ctx.createRadialGradient(w / 2, -h * .1, 0, w / 2, -h * .1, h * .9);
-    g.addColorStop(0, 'rgba(224,122,31,0.10)');
-    g.addColorStop(1, 'rgba(224,122,31,0)');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-    for (const d of dots) {
-      if (!reduce) { d.x += d.vx; d.y += d.vy; if (d.y < -5) { d.y = h + 5; d.x = Math.random() * w; } }
-      ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(224,122,31,${d.a})`; ctx.fill();
+  resize();
+
+  const target = { x: w * .7, y: h * .35 };
+  const pos = { ...target };
+  let lastMove = 0;
+
+  const frame = (t) => {
+    if (t - lastMove > (finePointer ? 4000 : 2500)) {
+      const s = t / 1000;
+      target.x = w * (.5 + .32 * Math.sin(.23 * s));
+      target.y = h * (.42 + .22 * Math.sin(.31 * s + 1.3));
     }
-    if (!reduce) requestAnimationFrame(draw);
+    pos.x += (target.x - pos.x) * .08;
+    pos.y += (target.y - pos.y) * .08;
+
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, GLOW);
+    g.addColorStop(0, `rgba(224, 122, 31, ${.1 * strength})`);
+    g.addColorStop(1, 'rgba(224, 122, 31, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(pos.x - GLOW, pos.y - GLOW, GLOW * 2, GLOW * 2);
+
+    // grid parallax: shifts slightly against the pointer
+    const ox = -(GAP * (pos.x / w - .5)) % GAP;
+    const oy = -(GAP * (pos.y / h - .5)) % GAP;
+    for (let y = oy - GAP; y < h + GAP; y += GAP) {
+      for (let x = ox - GAP; x < w + GAP; x += GAP) {
+        const dx = x - pos.x, dy = y - pos.y;
+        const d = Math.hypot(dx, dy);
+        const k = d < RADIUS ? (1 - d / RADIUS) ** 2 : 0;
+        // dots near the spotlight push outward like a lens
+        const px = x + (d ? dx / d * 9 * k : 0);
+        const py = y + (d ? dy / d * 9 * k : 0);
+        if (k > .01) {
+          const size = 1.6 + 1.4 * k;
+          ctx.fillStyle = `rgba(240, 140, 50, ${(.1 + .75 * k) * strength})`;
+          ctx.fillRect(px - 1, py - 1, size, size);
+        } else {
+          ctx.fillStyle = `rgba(255, 255, 255, ${.07 * strength})`;
+          ctx.fillRect(px - .6, py - .6, 1.2, 1.2);
+        }
+      }
+    }
+    if (!reduce) raf = requestAnimationFrame(frame);
   };
-  addEventListener('resize', () => { resize(); if (reduce) draw(); });
-  resize(); draw();
+
+  addEventListener('resize', resize);
+  addEventListener('pointermove', (e) => {
+    target.x = e.clientX; target.y = e.clientY; lastMove = performance.now();
+  }, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    cancelAnimationFrame(raf);
+    if (!document.hidden && !reduce) raf = requestAnimationFrame(frame);
+  });
+  raf = requestAnimationFrame(frame);
 })();
